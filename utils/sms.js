@@ -1,36 +1,61 @@
 // Uses Fast2SMS's "Quick SMS" route (route: "q") — works without DLT
-// template registration, good for development/testing. Switch to a DLT
-// registered route + approved template before real production launch
-// (per Fast2SMS's compliance requirements for India).
+// template registration, good for development/testing.
 //
-// IMPORTANT: the Quick SMS route only supports plain English/ASCII text.
-// It can't reliably deliver Tamil/Hindi unicode SMS. So SMS notifications
-// always go out in English regardless of the visitor's language — the
-// EMAIL notification is the one that carries the full Tamil/Hindi text
-// (email has no such restriction). This is a Fast2SMS route limitation,
-// not something fixable in this code — a DLT unicode route removes the
-// restriction later if needed.
+// IMPORTANT:
+// The Quick SMS route only supports plain English/ASCII text.
+// Tamil/Hindi Unicode SMS may not work reliably.
+// Email notification carries the full Tamil/Hindi text.
 
 const FAST2SMS_URL = "https://www.fast2sms.com/dev/bulkV2";
 
-// Fails soft: logs and returns { sent: false } instead of throwing.
+// Fails softly: logs the error and returns { sent: false }
+// instead of throwing and breaking the request-status update.
 async function sendSms(toMobile, message) {
-  if (!toMobile) return { sent: false, reason: "No mobile number provided" };
-  if (!process.env.FAST2SMS_API_KEY) {
-    console.warn("FAST2SMS_API_KEY not set — skipping SMS send.");
-    return { sent: false, reason: "SMS not configured" };
+  if (!toMobile) {
+    return {
+      sent: false,
+      reason: "No mobile number provided",
+    };
   }
 
-  // Fast2SMS expects a bare 10-digit Indian number (no +91 / spaces).
-  const cleanNumber = toMobile.replace(/\D/g, "").slice(-10);
+  if (!process.env.FAST2SMS_API_KEY) {
+    console.warn(
+      "FAST2SMS_API_KEY not set — skipping SMS send."
+    );
+
+    return {
+      sent: false,
+      reason: "SMS not configured",
+    };
+  }
+
+  // Fast2SMS expects a bare 10-digit Indian number.
+  // Removes +91, spaces, brackets, hyphens, etc.
+  const cleanNumber = toMobile
+    .replace(/\D/g, "")
+    .slice(-10);
+
+  if (cleanNumber.length !== 10) {
+    console.warn(
+      "Invalid mobile number for SMS:",
+      toMobile
+    );
+
+    return {
+      sent: false,
+      reason: "Invalid mobile number",
+    };
+  }
 
   try {
     const res = await fetch(FAST2SMS_URL, {
       method: "POST",
+
       headers: {
         authorization: process.env.FAST2SMS_API_KEY,
         "Content-Type": "application/json",
       },
+
       body: JSON.stringify({
         route: "q",
         message,
@@ -41,15 +66,56 @@ async function sendSms(toMobile, message) {
     });
 
     const data = await res.json();
+
     if (!data.return) {
-      console.error("Fast2SMS send failed:", data.message || data);
-      return { sent: false, reason: (data.message || []).join(", ") || "Unknown error" };
+      console.error(
+        "Fast2SMS send failed:",
+        data.message || data
+      );
+
+      // Fast2SMS may return message as:
+      // 1. string
+      // 2. array
+      // 3. object
+      //
+      // So don't blindly call .join().
+      let reason = "Unknown Fast2SMS error";
+
+      if (typeof data.message === "string") {
+        reason = data.message;
+      } else if (Array.isArray(data.message)) {
+        reason = data.message.join(", ");
+      } else if (data.message) {
+        reason = JSON.stringify(data.message);
+      }
+
+      return {
+        sent: false,
+        reason,
+      };
     }
-    return { sent: true };
+
+    console.log(
+      "SMS sent successfully to:",
+      cleanNumber
+    );
+
+    return {
+      sent: true,
+    };
   } catch (err) {
-    console.error("SMS send failed:", err.message);
-    return { sent: false, reason: err.message };
+    console.error(
+      "SMS send failed:",
+      err.message
+    );
+
+    return {
+      sent: false,
+      reason: err.message,
+    };
   }
 }
 
-module.exports = { sendSms };
+module.exports = {
+  sendSms,
+};

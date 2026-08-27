@@ -1,26 +1,58 @@
 const nodemailer = require("nodemailer");
 
-// One shared "system" mailbox sends every notification — visitors never
-// see an individual admin's personal email. Needs EMAIL_USER (the Gmail
-// address) and EMAIL_APP_PASSWORD (a Gmail App Password, NOT the normal
-// login password — generate one under Google Account > Security >
-// App Passwords, with 2-Step Verification turned on first).
+// One shared "system" mailbox sends every notification.
+// Visitors never see an individual admin's personal email.
+//
+// Required Render Environment Variables:
+//
+// EMAIL_USER
+// EMAIL_APP_PASSWORD
+//
+// EMAIL_APP_PASSWORD must be a Gmail App Password,
+// NOT the normal Gmail login password.
+//
+// Gmail App Password requires 2-Step Verification.
 const transporter = nodemailer.createTransport({
-  service: "gmail",
+  host: "smtp.gmail.com",
+  port: 465,
+  secure: true,
+
+  // Force IPv4.
+  // This helps when the server/environment has
+  // IPv6 connectivity problems.
+  family: 4,
+
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_APP_PASSWORD,
   },
 });
 
-// Fails soft: logs and returns { sent: false } instead of throwing, so a
-// missing/invalid email address never blocks the SMS from going out (and
-// vice versa) — see requestController.notifyVisitor which calls both.
+// Fails softly: logs and returns { sent: false }
+// instead of throwing.
+//
+// A missing/invalid email should not block the
+// SMS/request-status update.
 async function sendEmail(to, subject, text) {
-  if (!to) return { sent: false, reason: "No email address provided" };
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_APP_PASSWORD) {
-    console.warn("EMAIL_USER / EMAIL_APP_PASSWORD not set — skipping email send.");
-    return { sent: false, reason: "Email not configured" };
+  if (!to) {
+    return {
+      sent: false,
+      reason: "No email address provided",
+    };
+  }
+
+  if (
+    !process.env.EMAIL_USER ||
+    !process.env.EMAIL_APP_PASSWORD
+  ) {
+    console.warn(
+      "EMAIL_USER / EMAIL_APP_PASSWORD not set — skipping email send."
+    );
+
+    return {
+      sent: false,
+      reason: "Email not configured",
+    };
   }
 
   try {
@@ -30,11 +62,28 @@ async function sendEmail(to, subject, text) {
       subject,
       text,
     });
-    return { sent: true };
+
+    console.log(
+      "Email sent successfully to:",
+      to
+    );
+
+    return {
+      sent: true,
+    };
   } catch (err) {
-    console.error("Email send failed:", err.message);
-    return { sent: false, reason: err.message };
+    console.error(
+      "Email send failed:",
+      err.message
+    );
+
+    return {
+      sent: false,
+      reason: err.message,
+    };
   }
 }
 
-module.exports = { sendEmail };
+module.exports = {
+  sendEmail,
+};
