@@ -100,40 +100,62 @@ async function notifyVisitor(request, temple, status, adminNote) {
 
 // PATCH /api/requests/:templeId/:requestId/status   (admin only)
 // body: { status: "Accepted" | "Denied", adminNote? }
-// Saves the decision, then sends the visitor an SMS + email (if an email
-// was given) in the language they submitted the request in.
+// Saves the decision and responds immediately, then sends the visitor an
+// SMS + email (if an email was given) in the background — the admin
+// panel's Accept/Deny button no longer has to wait on Gmail SMTP / the
+// SMS gateway before it stops spinning.
 async function updateRequestStatus(req, res) {
+  let request;
+  console.time("updateRequestStatus:total");
   try {
     const { status, adminNote } = req.body;
     if (!["Accepted", "Denied"].includes(status)) {
       return res.status(400).json({ message: "status must be 'Accepted' or 'Denied'" });
     }
 
-    const request = await Request.findOne({
+    console.time("updateRequestStatus:findOne");
+    request = await Request.findOne({
       _id: req.params.requestId,
       templeId: Number(req.params.templeId),
     });
+    console.timeEnd("updateRequestStatus:findOne");
     if (!request) return res.status(404).json({ message: "Request not found" });
 
     request.status = status;
     if (adminNote !== undefined) request.adminNote = adminNote;
 
+    console.time("updateRequestStatus:save");
+    await request.save();
+    console.timeEnd("updateRequestStatus:save");
+
+    // Respond to the admin panel right away — don't make the Accept/Deny
+    // button wait on email/SMS sending.
+    res.json({ message: "Request updated", request });
+    console.timeEnd("updateRequestStatus:total");
+  } catch (err) {
+    console.timeEnd("updateRequestStatus:total");
+    return res.status(500).json({ message: "Failed to update request", error: err.message });
+  }
+
+  // Fire-and-forget: send notifications AFTER the response has already
+  // gone out. Any failure here is logged only — the decision is already
+  // saved, so we don't want to (and can't, response already sent) fail
+  // the request over a slow/broken email or SMS send.
+  try {
     const temple = await Temple.findOne({ id: request.templeId });
-    const { emailResult, smsResult } = await notifyVisitor(request, temple, status, adminNote);
+    const { emailResult, smsResult } = await notifyVisitor(
+      request,
+      temple,
+      request.status,
+      request.adminNote
+    );
 
     if (emailResult.sent || smsResult.sent) {
       request.notifiedAt = new Date();
+      await request.save();
     }
-
-    await request.save();
-
-    res.json({
-      message: "Request updated",
-      request,
-      notification: { email: emailResult, sms: smsResult },
-    });
   } catch (err) {
-    res.status(500).json({ message: "Failed to update request", error: err.message });
+    console.error("Notification failed for request", request._id, ":", err.message);
   }
 }
 
