@@ -1,103 +1,133 @@
-# Divine Trails — Backend (Express + MongoDB)
+Divine Trails – Backend API
 
-## 1. Setup
+REST API for Divine Trails, a multilingual (Tamil, English, Hindi) web and mobile platform for devotional tourism and hospitality services in Coimbatore. It stores temple data, visitor requests and feedback in MongoDB, protects the admin area with JWT and role-based access, and notifies visitors by SMS and email when their request is answered.
 
-```bash
+Live API health check: https://divine-trails-backend.onrender.com/api/health
+Live app: https://divine-trails-frontend.onrender.com
+Frontend repository: FRONTEND_REPO_URL
+Features
+Temple data API – list temples, fetch one temple, and update facilities, contact details, pooja schedule, service fees, events and nearby hospitality (admin only).
+Role-based admin access – JWT login with two roles: superAdmin (all temples) and templeAdmin (only the temple assigned to them). Access is enforced on the server, not only in the UI.
+Visitor requests – visitors can suggest a facility, report a problem or send a general request, with up to 5 photos (max 5 MB each) uploaded through Multer.
+Accept / deny with notifications – when an admin answers a request, the visitor gets an SMS (Fast2SMS) and an email (Resend) in the language they used on the site (Tamil, English or Hindi). Notifications run in the background, so a failed SMS or email never blocks saving the status.
+Visitor feedback – stores temple, rating, message and optional visitor details (name, age, place, 10-digit mobile, language). Admins can read feedback through a protected endpoint.
+Festival data – list festivals, get the next date of a festival, and add festivals or dates (admin only).
+Password hashing with bcrypt, CORS restricted to configured frontend origins, and a /api/health endpoint for deployment checks.
+Tech stack
+Area	Technology
+Runtime / framework	Node.js, Express
+Database	MongoDB with Mongoose
+Auth	JSON Web Tokens (jsonwebtoken), bcryptjs
+File upload	Multer
+Email	Resend (REST API)
+SMS	Fast2SMS
+Config	dotenv, CORS
+Hosting	Render (backend), MongoDB Atlas
+Project structure
+server/
+├── config/          # MongoDB connection
+├── controllers/     # Request handlers (auth, temples, festivals, requests, feedback)
+├── middleware/      # JWT auth, admin and per-temple access checks
+├── models/          # Mongoose models: Temple, Festival, Feedback, Request, Admin
+├── routes/          # Express routers
+├── seed/            # Seed scripts (temples, festivals, first admin)
+├── utils/           # Email, SMS and notification message templates
+├── .env.example     # Environment variable names (no real values)
+└── server.js        # App entry point
+API endpoints
+
+Base path: /api
+
+Method	Endpoint	Access	Description
+GET	/health	Public	Service status
+POST	/auth/login	Public	Admin login, returns a JWT
+GET	/temples	Public	List all temples
+GET	/temples/:id	Public	Get one temple
+PATCH	/temples/:id/facilities	Admin	Update facilities
+PATCH	/temples/:id/contact	Admin	Update contact details
+PATCH	/temples/:id/pooja	Admin	Update pooja schedule
+PATCH	/temples/:id/service-fees	Admin	Update service fees
+PATCH	/temples/:id/events	Admin	Update events
+PATCH	/temples/:id/hospitality	Admin	Update nearby hospitality
+GET	/festivals	Public	List festivals
+GET	/festivals/next/:name	Public	Next date of a festival
+POST	/festivals	Admin	Create a festival
+PATCH	/festivals/:name/dates	Admin	Add festival dates
+POST	/requests	Public	Submit a visitor request (multipart, field photos, max 5)
+GET	/requests/:templeId	Admin of that temple	List requests for a temple
+PATCH	/requests/:templeId/:requestId/status	Admin of that temple	Accept or deny a request (sends SMS and email)
+DELETE	/requests/:templeId/:requestId	Admin of that temple	Delete a request
+POST	/feedback	Public	Submit visitor feedback
+GET	/feedback	Admin	List feedback
+
+Protected endpoints expect the header Authorization: Bearer <token>.
+
+Getting started
+Prerequisites
+Node.js 18 or later
+A MongoDB database (MongoDB Atlas free tier works)
+Setup
+bash
+git clone <this-repository-url>
 cd server
 npm install
-cp .env.example .env
-```
+cp .env.example .env     # on Windows: copy .env.example .env
 
-Edit `.env`:
-- `MONGO_URI` — local MongoDB (`mongodb://127.0.0.1:27017/divine-trails`) or a MongoDB Atlas connection string.
-- `JWT_SECRET` — any long random string.
-- `CLIENT_ORIGIN` — your React dev server URL (Vite default: `http://localhost:5173`, CRA default: `http://localhost:3000`).
+Open .env and fill in your own values (see below), then load the data (next section) and start the server:
 
-## 2. Load your existing data into MongoDB
+bash
+npm run dev              # development with auto-restart (nodemon)
+# or
+npm start                # production
 
-The seed script reads your **existing** `temples.js` and `festivalDates.js` files directly — you don't retype anything.
+The API runs on http://localhost:5000 by default. Check http://localhost:5000/api/health.
 
-It expects your project laid out like this (server as a sibling of Frontend):
+Load the initial data (seed)
 
-```
-New TT-app/
-  Frontend/
-    my-app/
-      src/
-        temples.js
-        festivalDates.js
-        ...
-  server/          ← this folder
-```
+The seed script does not contain its own copy of the data. It reads the temple and festival data directly from the frontend project's temples.js and festivalDates.js, so the two projects must sit side by side like this:
 
-If your folders are named differently, edit `TEMPLES_PATH` / `FESTIVALS_PATH` at the top of `seed/seedData.js`.
+project-folder/
+├── Frontend/
+│   └── my-app/
+│       └── src/
+│           ├── temples.js
+│           └── festivalDates.js
+└── server/              ← this repository
 
-Then run:
+If your folders are named differently, edit TEMPLES_PATH and FESTIVALS_PATH at the top of seed/seedData.js. Then run:
 
-```bash
+bash
 npm run seed
-```
 
-(Since `temples.js`/`festivalDates.js` use `export default` / `export function`, the seed script loads them with a dynamic `import()` rather than `require()`, which can't parse ES module syntax.)
+This loads all temples and festivals into MongoDB and creates the first admin account from SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD (the password is stored hashed).
 
-This also creates one admin account (from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`) with a properly hashed password — replacing the hardcoded `admin@gmail.com / admin123` check that currently lives inside `AdminLogin` in App.jsx.
+Warning: npm run seed first deletes all existing temples and festivals in the database and then reloads them from the frontend files. Run it only on a new or empty database. On a live database it overwrites changes made in the admin dashboard. To refresh festival dates only, use npm run update-festivals.
 
-## 3. Run the server
+Environment variables
 
-```bash
-npm run dev
-```
+Create a .env file in the server folder. Never commit it.
 
-Server starts on `http://localhost:5000`. Check `http://localhost:5000/api/health`.
+Variable	Purpose
+MONGO_URI / MONGODB_URI	MongoDB connection string (use the same value for both names)
+PORT	Port the server listens on (default 5000)
+JWT_SECRET	Long random string used to sign admin tokens
+JWT_EXPIRES_IN	Token lifetime, for example 7d
+CLIENT_ORIGIN	Comma-separated frontend origins allowed by CORS, for example https://localhost:5173
+SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD	First admin account created by npm run seed
+RESEND_API_KEY, EMAIL_FROM	Email notifications through Resend
+FAST2SMS_API_KEY	SMS notifications through Fast2SMS
+Scripts
+Command	What it does
+npm run dev	Start with nodemon (auto-restart on changes)
+npm start	Start with Node (used on Render)
+npm run seed	Reset and seed temples, festivals and the first admin (deletes existing temples and festivals)
+npm run update-festivals	Refresh festival dates
+Deployment
 
-## 4. Endpoints
+Deployed as a Render Web Service with Build Command npm install and Start Command npm start. Environment variables are set in the Render dashboard, and the database is hosted on MongoDB Atlas. Uploaded request photos are stored on the server's local disk, which is temporary on Render's free tier.
 
-| Method | Route | Auth | Purpose |
-|---|---|---|---|
-| GET | `/api/temples` | — | list all temples. Supports `?ids=1,2,3`, `?category=...`, `?search=...` |
-| GET | `/api/temples/:id` | — | one temple, full detail |
-| PATCH | `/api/temples/:id/facilities` | admin | update one or more facility categories |
-| GET | `/api/festivals?days=7` | — | upcoming festivals (banner) |
-| GET | `/api/festivals?days=365` | — | full calendar page |
-| GET | `/api/festivals?templeId=1&days=30` | — | one temple's upcoming festivals |
-| POST | `/api/feedback` | — | submit visitor feedback |
-| GET | `/api/feedback` | admin | list feedback |
-| POST | `/api/auth/login` | — | `{ email, password }` → `{ token }` |
+Author
 
-## 5. Frontend changes still needed (App.jsx)
-
-Right now App.jsx does:
-```js
-import temples from "./temples.js";
-```
-and reads everything from that static array, plus `AdminLogin` checks credentials in the browser.
-
-To wire it up to this API:
-
-1. **Replace static imports with fetch calls** in `Temples`, `Home`, `TempleDetails`, `Compare`, `FestivalBanner`, `FestivalCalendar` — e.g.:
-   ```js
-   const [temples, setTemples] = useState([]);
-   useEffect(() => {
-     fetch("http://localhost:5000/api/temples")
-       .then((res) => res.json())
-       .then(setTemples);
-   }, []);
-   ```
-
-2. **AdminLogin** → POST to `/api/auth/login`, store the returned `token` (e.g. `localStorage.setItem("token", token)`), stop checking credentials client-side.
-
-3. **AdminDashboard's `handleUpdate`** → replace the in-memory `selectedTemple.facilities = facilities` mutation with:
-   ```js
-   fetch(`http://localhost:5000/api/temples/${selectedTemple.id}/facilities`, {
-     method: "PATCH",
-     headers: {
-       "Content-Type": "application/json",
-       Authorization: `Bearer ${localStorage.getItem("token")}`,
-     },
-     body: JSON.stringify({ facilities }),
-   });
-   ```
-
-4. **Feedback form** → currently has no `onChange`/state at all, so there's nothing to send yet. Add controlled inputs for temple, rating, and message, then `POST` to `/api/feedback` on submit.
-
-Once these four are done, `temples.js` and `festivalDates.js` become seed-only files — the running app reads everything from MongoDB.
+Durga Eswari R – MCA, Bharathiar University, Coimbatore
+LinkedIn: https://linkedin.com/in/durga-eswari-r
+Project guide: Dr. S. Palanisamy, MCA., Ph.D.
