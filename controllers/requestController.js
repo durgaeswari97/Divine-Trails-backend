@@ -1,7 +1,7 @@
 const Request = require("../models/Request");
 const Temple = require("../models/Temple");
-const fs = require("fs");
-const path = require("path");
+const mongoose = require("mongoose");
+const Upload = require("../models/Upload");
 const { sendEmail } = require("../utils/mailer");
 const { sendSms } = require("../utils/sms");
 const { buildNotification, DENY_REASON_KEYS } = require("../utils/notifyTemplates");
@@ -31,7 +31,18 @@ async function createRequest(req, res) {
       });
     }
 
-    const imageUrls = (req.files || []).map((f) => `/uploads/${f.filename}`);
+    // Save each photo into MongoDB and keep only its URL on the request.
+    const savedPhotos = await Promise.all(
+      (req.files || []).map((f) =>
+        Upload.create({
+          data: f.buffer,
+          contentType: f.mimetype,
+          size: f.size,
+          originalName: f.originalname,
+        })
+      )
+    );
+    const imageUrls = savedPhotos.map((p) => `/uploads/${p._id}`);
 
     const request = await Request.create({
       templeId: Number(templeId),
@@ -192,16 +203,16 @@ async function deleteRequest(req, res) {
     });
     if (!request) return res.status(404).json({ message: "Request not found" });
 
-    // Best-effort cleanup of any uploaded photos — a missing file (already
-    // deleted, or path came out weird) shouldn't fail the whole request.
-    (request.imageUrls || []).forEach((url) => {
-      const filePath = path.join(__dirname, "..", url.replace(/^\//, ""));
-      fs.unlink(filePath, (err) => {
-        if (err && err.code !== "ENOENT") {
-          console.warn("Could not delete request photo:", filePath, err.message);
-        }
-      });
-    });
+    // Best-effort cleanup of the request's photos — a failure here
+    // shouldn't fail the whole delete.
+    const photoIds = (request.imageUrls || [])
+      .map((url) => url.replace(/^\/uploads\//, ""))
+      .filter((id) => mongoose.isValidObjectId(id));
+    if (photoIds.length > 0) {
+      await Upload.deleteMany({ _id: { $in: photoIds } }).catch((err) =>
+        console.warn("Could not delete request photos:", err.message)
+      );
+    }
 
     res.json({ message: "Request deleted", requestId: request._id });
   } catch (err) {

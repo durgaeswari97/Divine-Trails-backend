@@ -1,7 +1,5 @@
 const express = require("express");
 const multer = require("multer");
-const path = require("path");
-const fs = require("fs");
 const router = express.Router();
 const { requireAdmin, requireTempleAccess } = require("../middleware/auth");
 const {
@@ -11,19 +9,10 @@ const {
   deleteRequest,
 } = require("../controllers/requestController");
 
-// Absolute path + auto-create. multer does NOT create the folder when
-// `destination` is a function, so a missing /uploads folder caused an
-// ENOENT error on every request that had a photo.
-const UPLOAD_DIR = path.join(__dirname, "..", "uploads");
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-  filename: (req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${path.extname(file.originalname).toLowerCase()}`);
-  },
-});
+// Photos are kept in memory and then saved to MongoDB by createRequest
+// (see models/Upload.js). Writing to disk doesn't work on Render's free
+// plan because the filesystem is wiped on every deploy/restart.
+const storage = multer.memoryStorage();
 
 const upload = multer({
   storage,

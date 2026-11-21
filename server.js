@@ -1,8 +1,9 @@
 require("dotenv").config();
 const express = require("express");
-const path = require("path");
 const cors = require("cors");
+const mongoose = require("mongoose");
 const connectDB = require("./config/db");
+const Upload = require("./models/Upload");
 
 const templeRoutes = require("./routes/temples");
 const festivalRoutes = require("./routes/festivals");
@@ -28,7 +29,25 @@ app.use("/api/festivals", festivalRoutes);
 app.use("/api/feedback", feedbackRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/requests", requestRoutes);
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Serves visitor photos stored in MongoDB (see models/Upload.js).
+// URLs look like /uploads/<id>, same shape as before, so the frontend
+// needs no change.
+app.get("/uploads/:id", async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: "Image not found" });
+    }
+    const photo = await Upload.findById(req.params.id).select("data contentType");
+    if (!photo) return res.status(404).json({ message: "Image not found" });
+
+    res.set("Content-Type", photo.contentType);
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Cache-Control", "public, max-age=31536000, immutable");
+    res.send(photo.data);
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Basic 404 + error handlers so failures return JSON instead of hanging
 // IMPORTANT: these must stay LAST — anything registered after them is
