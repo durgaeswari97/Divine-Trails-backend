@@ -121,8 +121,8 @@ async function updateRequestStatus(req, res) {
   console.time("updateRequestStatus:total");
   try {
     const { status, adminNote, reasonKey } = req.body;
-    if (!["Accepted", "Denied"].includes(status)) {
-      return res.status(400).json({ message: "status must be 'Accepted' or 'Denied'" });
+    if (!["Accepted", "Denied", "Pending"].includes(status)) {
+      return res.status(400).json({ message: "status must be 'Accepted', 'Denied' or 'Pending'" });
     }
 
     // A denial must carry an official reason, so the visitor always gets
@@ -149,6 +149,11 @@ async function updateRequestStatus(req, res) {
     if (status === "Denied") {
       request.denyReasonKey = reasonKey;
       request.adminNote = adminNote && adminNote.trim() ? adminNote.trim() : null;
+    } else if (status === "Pending") {
+      // Re-opening a decided request: wipe the earlier decision details.
+      request.denyReasonKey = null;
+      request.adminNote = null;
+      request.notifiedAt = null;
     } else {
       // Accepting (or re-accepting after an earlier denial) clears the old reason.
       request.denyReasonKey = null;
@@ -167,6 +172,10 @@ async function updateRequestStatus(req, res) {
     console.timeEnd("updateRequestStatus:total");
     return res.status(500).json({ message: "Failed to update request", error: err.message });
   }
+
+  // Moving a request back to Pending is an internal correction, so the
+  // visitor is not notified.
+  if (request.status === "Pending") return;
 
   // Fire-and-forget: send notifications AFTER the response has already
   // gone out. Any failure here is logged only — the decision is already
