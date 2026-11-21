@@ -3,6 +3,8 @@
 // since those are frontend-only — this is what the BACKEND sends out as
 // an SMS/email, so it needs its own copy here.
 
+const SIGNATURES = { en: "Divine Trails", ta: "தெய்வீகப் பயணம்", hi: "दिव्य यात्रा" };
+
 const TEMPLATES = {
   en: {
     acceptedSubject: "Your request has been accepted — Divine Trails",
@@ -11,7 +13,7 @@ const TEMPLATES = {
     deniedSubject: "Update on your request — Divine Trails",
     denied: (name, temple) =>
       `Hi ${name}, your request submitted for ${temple} has been reviewed and could not be approved at this time. Thank you for reaching out. — Divine Trails`,
-    reasonSuffix: (note) => ` Reason: ${note}`,
+    reasonSuffix: (label, note) => ` Reason: ${label}${note ? ` — ${note}` : ""}.`,
   },
   ta: {
     acceptedSubject: "உங்கள் கோரிக்கை ஏற்கப்பட்டது — தெய்வீகப் பயணம்",
@@ -20,7 +22,7 @@ const TEMPLATES = {
     deniedSubject: "உங்கள் கோரிக்கை குறித்த புதுப்பிப்பு — தெய்வீகப் பயணம்",
     denied: (name, temple) =>
       `வணக்கம் ${name}, ${temple} கோவிலுக்கு நீங்கள் சமர்ப்பித்த கோரிக்கையை இந்த நேரத்தில் அங்கீகரிக்க முடியவில்லை. தொடர்பு கொண்டதற்கு நன்றி. — தெய்வீகப் பயணம்`,
-    reasonSuffix: (note) => ` காரணம்: ${note}`,
+    reasonSuffix: (label, note) => ` காரணம்: ${label}${note ? ` — ${note}` : ""}.`,
   },
   hi: {
     acceptedSubject: "आपका अनुरोध स्वीकार कर लिया गया है — दिव्य यात्रा",
@@ -29,12 +31,54 @@ const TEMPLATES = {
     deniedSubject: "आपके अनुरोध पर अपडेट — दिव्य यात्रा",
     denied: (name, temple) =>
       `नमस्ते ${name}, ${temple} मंदिर के लिए आपके द्वारा भेजा गया अनुरोध इस समय स्वीकृत नहीं किया जा सका। संपर्क करने के लिए धन्यवाद। — दिव्य यात्रा`,
-    reasonSuffix: (note) => ` कारण: ${note}`,
+    reasonSuffix: (label, note) => ` कारण: ${label}${note ? ` — ${note}` : ""}।`,
   },
 };
 
+// Official reasons an admin can pick when denying a request. Keys are what
+// gets stored in the database (Request.denyReasonKey); the text is what the
+// visitor receives, in their own language.
+const DENY_REASONS = {
+  budget: {
+    en: "Budget / funds are not available at present",
+    ta: "தற்போது நிதி ஒதுக்கீடு இல்லை",
+    hi: "वर्तमान में बजट/धनराशि उपलब्ध नहीं है",
+  },
+  technical: {
+    en: "Not technically feasible at this temple (space, structure or safety)",
+    ta: "இந்தக் கோவிலில் தொழில்நுட்ப ரீதியாக சாத்தியமில்லை (இடம், கட்டமைப்பு அல்லது பாதுகாப்பு)",
+    hi: "इस मंदिर में तकनीकी रूप से संभव नहीं है (स्थान, संरचना या सुरक्षा)",
+  },
+  approval: {
+    en: "Requires approval from a higher authority (HR&CE / Government)",
+    ta: "உயர் அதிகாரிகளின் (இந்து சமய அறநிலையத் துறை / அரசு) அனுமதி தேவை",
+    hi: "उच्च प्राधिकारी (HR&CE / सरकार) की मंजूरी आवश्यक है",
+  },
+  inProgress: {
+    en: "Already planned or work is in progress",
+    ta: "ஏற்கனவே திட்டமிடப்பட்டுள்ளது அல்லது பணி நடந்து வருகிறது",
+    hi: "पहले से योजनाबद्ध है या कार्य प्रगति पर है",
+  },
+  duplicate: {
+    en: "Duplicate of an existing request",
+    ta: "ஏற்கனவே உள்ள கோரிக்கையின் நகல்",
+    hi: "मौजूदा अनुरोध की प्रतिलिपि",
+  },
+  insufficient: {
+    en: "Not enough information to act on this request",
+    ta: "இந்தக் கோரிக்கையில் நடவடிக்கை எடுக்கப் போதுமான தகவல் இல்லை",
+    hi: "इस अनुरोध पर कार्रवाई के लिए पर्याप्त जानकारी नहीं है",
+  },
+  other: {
+    en: "Other (see note)",
+    ta: "மற்றவை (குறிப்பைப் பார்க்கவும்)",
+    hi: "अन्य (टिप्पणी देखें)",
+  },
+};
+const DENY_REASON_KEYS = Object.keys(DENY_REASONS);
+
 // status: "Accepted" | "Denied"
-function buildNotification({ status, language, visitorName, templeName, adminNote }) {
+function buildNotification({ status, language, visitorName, templeName, adminNote, reasonKey }) {
   const lang = TEMPLATES[language] ? language : "en";
   const t = TEMPLATES[lang];
 
@@ -44,11 +88,27 @@ function buildNotification({ status, language, visitorName, templeName, adminNot
     ? t.accepted(visitorName, templeName)
     : t.denied(visitorName, templeName);
 
-  if (adminNote && adminNote.trim()) {
-    body += t.reasonSuffix(adminNote.trim());
+  if (!isAccepted) {
+    // Keep the "— Divine Trails" signature at the very end: pull it off,
+    // add the reason, then put it back.
+    const signature = ` — ${SIGNATURES[lang]}`;
+    const hasSignature = body.endsWith(signature);
+    if (hasSignature) body = body.slice(0, -signature.length);
+
+    const note = adminNote && adminNote.trim() ? adminNote.trim() : "";
+    const label = reasonKey && DENY_REASONS[reasonKey] ? DENY_REASONS[reasonKey][lang] : "";
+    if (label) {
+      // Don't repeat "Other (see note)" as a label when it's the only thing
+      // the visitor would read — the note itself is the real reason.
+      body += reasonKey === "other" && note ? t.reasonSuffix(note, "") : t.reasonSuffix(label, note);
+    } else if (note) {
+      body += t.reasonSuffix(note, "");
+    }
+
+    if (hasSignature) body += signature;
   }
 
   return { subject, body };
 }
 
-module.exports = { buildNotification };
+module.exports = { buildNotification, DENY_REASON_KEYS };

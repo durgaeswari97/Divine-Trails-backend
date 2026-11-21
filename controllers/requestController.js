@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { sendEmail } = require("../utils/mailer");
 const { sendSms } = require("../utils/sms");
-const { buildNotification } = require("../utils/notifyTemplates");
+const { buildNotification, DENY_REASON_KEYS } = require("../utils/notifyTemplates");
 
 // POST /api/requests   (public — multipart/form-data, up to 5 photos)
 // Expects multer to have already run (req.files) and put the rest of the
@@ -79,7 +79,7 @@ function getLocalizedTempleName(temple, language) {
 
 // Fires both the SMS and email for a decision. Doesn't throw — a failed
 // send shouldn't undo the accept/deny decision that already saved fine.
-async function notifyVisitor(request, temple, status, adminNote) {
+async function notifyVisitor(request, temple, status, adminNote, reasonKey) {
   const templeName =
     getLocalizedTempleName(temple, request.language) || `Temple #${request.templeId}`;
   const { subject, body } = buildNotification({
@@ -88,6 +88,7 @@ async function notifyVisitor(request, temple, status, adminNote) {
     visitorName: request.visitorName,
     templeName,
     adminNote,
+    reasonKey,
   });
 
   const [emailResult, smsResult] = await Promise.all([
@@ -108,9 +109,21 @@ async function updateRequestStatus(req, res) {
   let request;
   console.time("updateRequestStatus:total");
   try {
-    const { status, adminNote } = req.body;
+    const { status, adminNote, reasonKey } = req.body;
     if (!["Accepted", "Denied"].includes(status)) {
       return res.status(400).json({ message: "status must be 'Accepted' or 'Denied'" });
+    }
+
+    // A denial must carry an official reason, so the visitor always gets
+    // an explanation. "other" needs a written note since the category
+    // alone doesn't say anything.
+    if (status === "Denied") {
+      if (!reasonKey || !DENY_REASON_KEYS.includes(reasonKey)) {
+        return res.status(400).json({ message: "A valid reason is required when denying a request" });
+      }
+      if (reasonKey === "other" && !(adminNote && adminNote.trim())) {
+        return res.status(400).json({ message: "Please add a note when the reason is 'Other'" });
+      }
     }
 
     console.time("updateRequestStatus:findOne");
@@ -122,7 +135,14 @@ async function updateRequestStatus(req, res) {
     if (!request) return res.status(404).json({ message: "Request not found" });
 
     request.status = status;
-    if (adminNote !== undefined) request.adminNote = adminNote;
+    if (status === "Denied") {
+      request.denyReasonKey = reasonKey;
+      request.adminNote = adminNote && adminNote.trim() ? adminNote.trim() : null;
+    } else {
+      // Accepting (or re-accepting after an earlier denial) clears the old reason.
+      request.denyReasonKey = null;
+      if (adminNote !== undefined) request.adminNote = adminNote;
+    }
 
     console.time("updateRequestStatus:save");
     await request.save();
@@ -147,7 +167,8 @@ async function updateRequestStatus(req, res) {
       request,
       temple,
       request.status,
-      request.adminNote
+      request.adminNote,
+      request.denyReasonKey
     );
 
     if (emailResult.sent || smsResult.sent) {

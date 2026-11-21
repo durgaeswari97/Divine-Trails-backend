@@ -40,6 +40,10 @@ const requestSchema = new mongoose.Schema(
     // Optional note the admin can attach when accepting/denying — included
     // in the notification message if present (e.g. reason for denial).
     adminNote: { type: String, default: null },
+    // Official, structured reason picked by the admin when a request is
+    // Denied (see DENY_REASON_KEYS in utils/notifyTemplates.js). adminNote
+    // above carries the free-text detail that goes with it.
+    denyReasonKey: { type: String, default: null },
     // Set once a notification has actually been sent, so a retry doesn't
     // double-send if something fails partway.
     notifiedAt: { type: Date, default: null },
