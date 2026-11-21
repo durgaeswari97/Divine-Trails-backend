@@ -1,5 +1,6 @@
 require("dotenv").config();
 const express = require("express");
+const path = require("path");
 const cors = require("cors");
 const connectDB = require("./config/db");
 
@@ -27,7 +28,7 @@ app.use("/api/festivals", festivalRoutes);
 app.use("/api/feedback", feedbackRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/requests", requestRoutes);
-app.use("/uploads", express.static("uploads"));
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // Basic 404 + error handlers so failures return JSON instead of hanging
 // IMPORTANT: these must stay LAST — anything registered after them is
@@ -35,8 +36,9 @@ app.use("/uploads", express.static("uploads"));
 // already match a route above it.
 app.use((req, res) => res.status(404).json({ message: "Route not found" }));
 app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(500).json({ message: "Server error" });
+  console.error("ERROR:", err);
+  const status = err.status || err.statusCode || 500;
+  res.status(status).json({ message: err.message || "Server error" });
 });
 
 const PORT = process.env.PORT || 5000;
