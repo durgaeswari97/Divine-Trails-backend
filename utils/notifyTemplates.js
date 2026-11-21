@@ -83,6 +83,14 @@ function buildNotification({ status, language, visitorName, templeName, adminNot
   const t = TEMPLATES[lang];
 
   const isAccepted = status === "Accepted";
+
+  // The Tamil/Hindi sentences add their own "கோவிலுக்கு" / "मंदिर के लिए"
+  // after the temple name, but the stored names already end in
+  // கோவில் / मंदिर, which produced "... கோவில் கோவிலுக்கு". Strip the
+  // trailing generic word first (English keeps "Temple" as-is).
+  if (lang !== "en" && templeName) {
+    templeName = templeName.replace(/\s+(கோவில்|मंदिर|Temple)\s*$/i, "");
+  }
   const subject = isAccepted ? t.acceptedSubject : t.deniedSubject;
   let body = isAccepted
     ? t.accepted(visitorName, templeName)
@@ -95,7 +103,9 @@ function buildNotification({ status, language, visitorName, templeName, adminNot
     const hasSignature = body.endsWith(signature);
     if (hasSignature) body = body.slice(0, -signature.length);
 
-    const note = adminNote && adminNote.trim() ? adminNote.trim() : "";
+    // Drop trailing punctuation from the admin's note — the template adds
+    // its own full stop, which otherwise gave "instead.. — Divine Trails".
+    const note = adminNote && adminNote.trim() ? adminNote.trim().replace(/[.\u0964!?\s]+$/, "") : "";
     const label = reasonKey && DENY_REASONS[reasonKey] ? DENY_REASONS[reasonKey][lang] : "";
     if (label) {
       // Don't repeat "Other (see note)" as a label when it's the only thing
